@@ -18,10 +18,45 @@ device installation and boot until the port is reviewed and validated.
   behavior have not been validated for this iOS 15 N61 port.
 - The last known phone state in this work session was an SSH ramdisk. There is
   no verified current APFS inventory in this repository snapshot.
+- Because the phone has since attempted iOS 15 boots and volume replacement,
+  the old iOS 14 slice map below is historical only. Do not infer the current
+  contents of s4 or s6 from it.
 
 Treat every N61 patch here as experimental. The successful iOS 15 results in
 [`conclusions/15.md`](conclusions/15.md) describe the N56 / iPhone 6 Plus port;
 they do not establish that this N61 adaptation works.
+
+## Earlier N61 experiments and reference symptoms
+
+An earlier prototype predating this branch built boot artifacts and reached
+verbose boot/panic output, but never produced a stable system. Its partition
+map treated s6 as Preboot15 and assumed the older iOS 13 pair remained in place.
+That map is stale and the prototype is intentionally omitted from this branch;
+its generated artifacts were not installable evidence.
+
+Before the iOS 15 attempt, the N61 iOS 14 installation reached SpringBoard and
+activation, and vibration and the corrected icons/wallpapers worked. The user
+reported that both cameras stayed black, Slow Motion crashed Camera, Dictaphone
+did not start a recording, Touch ID setup failed, and battery/brightness and
+shutdown behavior were temporarily unreliable. These are iOS 14 reference
+symptoms, not results from this iOS 15 port.
+
+## Historical pre-replacement volume map
+
+The saved iOS 14 layout before iOS 15 work was:
+
+| Slice | Historical contents |
+| --- | --- |
+| s1/s2 | Native iOS 12 System/Data |
+| s3 | Baseband Data |
+| s4 | System14 / SystemB |
+| s5 | Old iOS 13 Data |
+| s6 | Data14 |
+| s7 | Update |
+
+This is not a current inventory. The user later attempted to replace the iOS 14
+system/data pair and then ran iOS 15 boots. A fresh ramdisk inventory is needed
+before drawing any conclusion about what remains on the phone.
 
 ## Intended volume plan
 

@@ -35,6 +35,12 @@ class Flow:
                 bind_volumes(ctx, ctx.t["mounts"]["system_b"], ctx.t["mounts"]["data_b"])
             ctx.installation = IndependentInstallation(ctx)
 
+    def _device_actions_allowed(self, action):
+        """Fail closed for local profiles whose device path is still experimental."""
+        reason = self.ctx.t.get("device_actions_blocked")
+        if reason:
+            log.die(f"{action} is disabled for {self.ctx.t['name']}: {reason}")
+
     def _jailbreak_guard(self, stage):
         try:
             require_backend(self.ctx.t, stage, dry_run=self.ctx.dry_run,
@@ -54,6 +60,10 @@ class Flow:
         if self.ctx.dry_run:
             log.log("dry-run：跳过 donor 与派生输入准备。")
             return
+        if self.ctx.t.get("device_actions_blocked"):
+            self._offline_prepare()
+            log.log("N61 iOS15 offline inputs are ready; device-bound iBoot decryption is deferred until authorized DFU session.")
+            return
         sys.path.insert(0, os.path.join(REPO, "tools"))
         try:
             import setup
@@ -71,11 +81,43 @@ class Flow:
         self._ensure_iboot()
         log.log("donor 与派生输入已就绪。")
 
+    def _offline_prepare(self):
+        """Prepare local donors and firmware-derived files without invoking USB/DFU."""
+        import zipfile
+        from patches.ios15.impl.rootfs.rootless_bootstrap import artifacts
+        self.ctx.ensure_derived()
+        artifacts.fetch()
+        if self.ctx.t.get("iboot_profile") == "n61":
+            archive = self.ctx.ipsw_input("n56")
+            dest = Path(self.ctx.derived_root) / "extracted/n61ap_ios12"
+            dest.mkdir(parents=True, exist_ok=True)
+            with zipfile.ZipFile(archive) as zf:
+                for name in ("iBSS", "iBEC"):
+                    rel = f"Firmware/dfu/{name}.n61.RELEASE.im4p"
+                    out = dest / f"{name}.n61.RELEASE.im4p"
+                    if not out.is_file():
+                        with zf.open(rel) as src, out.open("wb") as dst:
+                            import shutil
+                            shutil.copyfileobj(src, dst)
+        # The donor tree is local preparation only; no device transport is invoked.
+        self._ensure_donors_offline()
+
+    def _ensure_donors_offline(self):
+        setup_dir = os.path.join(REPO, "tools")
+        sys.path.insert(0, setup_dir)
+        try:
+            import setup
+            setup.ensure_donors(checkra1n=False)
+        finally:
+            sys.path.pop(0)
+
     SSHRAMDISK_FILES = ("iBSS", "iBEC", "ramdisk", "devicetree", "trustcache", "kernelcache")
 
     def _ensure_sshramdisk(self):
         """缺 SSH ramdisk 时用 SSHRD_Script 生成（脚本会读取机型并等待设备进入 DFU）。"""
         rd = os.path.join(REPO, self.ctx.t["ramdisk_dir"])      # 不存在正是要生成的情况
+        if self.ctx.t.get("device_actions_blocked"):
+            return
         if all(os.path.exists(os.path.join(rd, f"{name}.img4")) for name in self.SSHRAMDISK_FILES):
             return
         log.log("生成 iOS 12.5.8 SSH ramdisk（需要设备处于 DFU）…")
@@ -183,6 +225,7 @@ class Flow:
     # ============================ volumes ============================
     def volumes(self):
         self._jailbreak_guard("volumes")
+        self._device_actions_allowed("Volume replacement/creation")
         if self.ctx.dry_run:
             log.log("dry-run：跳过创建卷。")
             return
@@ -192,6 +235,10 @@ class Flow:
             try:
                 if self.ctx.slot:
                     self._slot_prepare_volumes()
+                replacement = self.ctx.t.get("replacement_pair")
+                if replacement:
+                    from patches.ios15.impl.rootfs.n61_replace_pair import replace_pair
+                    replace_pair(self.ctx, self.rd, replacement)
                 self.ctx.installation.prepare(create=True)
                 Apfs(self.ctx).list()
             finally:
@@ -211,6 +258,7 @@ class Flow:
     # ============================ rootfs =============================
     def rootfs(self):
         self._jailbreak_guard("rootfs")
+        self._device_actions_allowed("Rootfs installation")
         if self.ctx.t.get("version") == "ios15" and not self.ctx.dry_run:
             from patches.ios15.impl.rootfs.system_policy import require_selection
             require_selection(self.ctx)
@@ -230,6 +278,7 @@ class Flow:
     # ============================ patch-rootfs =======================
     def patch_rootfs(self):
         self._jailbreak_guard("patch-rootfs")
+        self._device_actions_allowed("Rootfs patching")
         if self.ctx.t.get("version") == "ios15" and not self.ctx.dry_run:
             from patches.ios15.impl.rootfs.system_policy import require_selection
             require_selection(self.ctx)
@@ -251,6 +300,7 @@ class Flow:
 
     def install(self):
         self._jailbreak_guard("install")
+        self._device_actions_allowed("Installation")
         if self.ctx.t.get("version") == "ios15" and not self.ctx.dry_run:
             from patches.ios15.impl.rootfs.system_policy import require_selection
             require_selection(self.ctx)
@@ -326,6 +376,9 @@ class Flow:
     def build(self):
         """构建五个启动组件 → workdir/boot_*.img4。"""
         self._jailbreak_guard("build")
+        if self.ctx.t.get("device_actions_blocked"):
+            self._offline_build()
+            return
         if self.ctx.installation and not self.ctx.dry_run:
             bind_volumes(self.ctx, self.ctx.t["mounts"]["system_b"], self.ctx.t["mounts"]["data_b"])
         w = self.ctx.wk
@@ -355,6 +408,50 @@ class Flow:
             Path(self.ctx.wk("boot.json")).write_text(json.dumps(manifest, indent=2) + "\n")
         self.ctx.close_source_mounts()
         return self.ctx.work
+
+    def _offline_build(self):
+        """Build and audit device-independent N61 DT/KC artifacts without DFU or signing."""
+        import json
+        self.ctx.ensure_derived()
+        self._offline_prepare()
+        built = {}
+        try:
+            for layer in ("dt", "kc"):
+                patches = self.sel.get(layer, [])
+                base = next((p for p in patches if p.role == "base"), None)
+                if base is None:
+                    log.die(f"No {layer} base selected for offline build")
+                art = base.apply(self.ctx)
+                for patch in patches:
+                    if patch is base:
+                        continue
+                    art = patch.apply(self.ctx, art)
+                if art and Path(art).is_file():
+                    built[layer] = dict(path=str(Path(art).resolve()),
+                                        sha256=hashlib.sha256(Path(art).read_bytes()).hexdigest())
+            if self.ctx.t.get("full_trustcache"):
+                raw = TrustCache(self.ctx).build_full()
+                path = Path(raw)
+                built["trustcache"] = dict(path=str(path.resolve()),
+                                           sha256=hashlib.sha256(path.read_bytes()).hexdigest())
+            from patches.ios15.impl.rootfs.keybag_boot import build as build_keybag_boot
+            keybag_report = build_keybag_boot(self.ctx)
+            for name, path in keybag_report.get("artifacts", {}).items():
+                file = Path(path)
+                if file.is_file():
+                    built["keybag_" + name] = dict(path=str(file.resolve()),
+                        sha256=hashlib.sha256(file.read_bytes()).hexdigest())
+            receipt = dict(target=self.ctx.t["name"], build=self.ctx.t["build"],
+                           selection={layer: [p.id for p in patches]
+                                      for layer, patches in self.sel.items()},
+                           artifacts=built, reports=self.ctx.patch_reports,
+                           signed=False, device_verified=False,
+                           pending=["N61 iBSS/iBEC DFU decryption", "current device IM4M signing",
+                                    "N61 device boot validation"])
+            Path(self.ctx.wk("offline-build.json")).write_text(json.dumps(receipt, indent=2) + "\n")
+        finally:
+            self.ctx.close_source_mounts()
+        log.log("Offline N61 DT/KC/TrustCache artifacts built; iBoot decryption, IM4M signing and device verification remain pending.")
 
     def _build_ibss(self, out):
         log.log("iBSS…")
@@ -448,6 +545,7 @@ class Flow:
     # ============================ boot ===============================
     def boot(self):
         self._jailbreak_guard("boot")
+        self._device_actions_allowed("Device boot")
         import time
         w = self.ctx.wk
         imgs = {n: w(f"boot_{n}.img4") for n in ("iBSS", "iBEC", "DT", "TC", "KC")}
@@ -507,7 +605,7 @@ class Flow:
         # ECID 比对（irecovery 大写十六进制，去掉前导 0 的形式可能不同，宽松包含判断）
         short = ecid.lower().replace("0x", "").lstrip("0")
         if short and short not in q.lower().replace("0x", ""):
-            log.warn(f"ECID 未匹配清单 {ecid}；请确认是目标 N56。")
+            log.warn(f"ECID 未匹配清单 {ecid}；请确认设备为 {dev['product']}。")
 
     def _ensure_iboot(self):
         """解密要求设备处于 DFU，进 ramdisk 后就无法补做，缺文件时必须在此之前完成。"""
@@ -526,17 +624,24 @@ class Flow:
     def all(self):
         """从头端到端：init（donor/派生输入、解密 iBSS/iBEC）→ 进 ramdisk → 重提 IM4M → 安装 → 构建 → 启动。"""
         self._jailbreak_guard("all")
+        self._device_actions_allowed("Full installation")
         if self.ctx.t.get("version") == "ios15" and not self.ctx.dry_run:
             from patches.ios15.impl.rootfs.system_policy import require_selection
             require_selection(self.ctx)
         stages = [("init", self.init), ("ramdisk", self.ramdisk),
-                  ("extract-im4m", self.extract_im4m), ("volumes", self.volumes)]
+                  ("extract-im4m", self.extract_im4m)]
         # A new unsealed System15 must have a verified livefs-capable boot chain
-        # before its first file copy. Other versions retain their known order.
+        # before its first file copy. Replacement targets also build before
+        # deleting the current System/Data pair, so a build failure preserves it.
         if self.ctx.t.get("version") == "ios15":
-            stages += [("build", self.build), ("rootfs", self.rootfs),
+            if self.ctx.t.get("replacement_pair"):
+                stages += [("build", self.build), ("volumes", self.volumes)]
+            else:
+                stages += [("volumes", self.volumes), ("build", self.build)]
+            stages += [("rootfs", self.rootfs),
                        ("patch-rootfs", self.patch_rootfs)]
         else:
+            stages += [("volumes", self.volumes)]
             stages += [("rootfs", self.rootfs), ("patch-rootfs", self.patch_rootfs),
                        ("build", self.build)]
         stages.append(("boot", self.boot))

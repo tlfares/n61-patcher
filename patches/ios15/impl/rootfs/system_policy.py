@@ -96,10 +96,12 @@ def verify_boot_package(ctx):
     if manifest_mode(manifest) != mode:
         raise ValueError('signed jailbreak layout mismatch')
     reports = manifest.get('patches', {})
-    if reports.get('dt.platform', {}).get('xart_device_tree_present') is not False:
-        raise ValueError('signed DT does not prove native N56/A8 xART hardware policy')
+    platform_id = ctx.t.get('dt_platform_patch', 'dt.platform')
+    rootless_data_id = ctx.t.get('dt_rootless_data_patch', 'dt.rootless_data')
+    if reports.get(platform_id, {}).get('xart_device_tree_present') is not False:
+        raise ValueError('signed DT does not prove the selected native A8 xART hardware policy')
     if 'rootless' in ctx.t.get('features', ()):
-        mount = reports.get('dt.rootless_data', {})
+        mount = reports.get(rootless_data_id, {})
         if (mount.get('data_setuid_enabled') is not True or mount.get('data_nodev') is not True
                 or mount.get('system_readonly') is not True):
             raise ValueError('Data15 rootless setuid/mount policy is missing from the signed DT')
@@ -148,7 +150,7 @@ def bind_rootless(ctx, infos, boot):
         runtime_data_mount='/private/var', explicit_slices=True,
         system_unsealed=not infos['system']['sealed'], apfs_num_snapshots=infos['system']['snapshot_count'],
         system_fs_type='ro', data_fs_type='rw', data_nosuid=False, data_nodev=True,
-        data_nosuid_owner='dt.rootless_data',
+        data_nosuid_owner=ctx.t.get('dt_rootless_data_patch', 'dt.rootless_data'),
         kernel_sha256=ctx.patch_reports['kc.ssv_livefs']['output_sha256'],
         devicetree_sha256=boot['components']['boot_DT.img4'], devicetree_format='signed-img4',
         devicetree_path=ctx.wk('boot_DT.img4'), boot_manifest_sha256=boot['manifest_sha256'],

@@ -2,9 +2,9 @@
 
 # n56-patcher
 
-**iPhone 6 Plus（N56AP / iPhone7,1）的其他系统构建与安装工具**
+**Build and install tool for running other iOS versions on iPhone 6 Plus (N56AP / iPhone7,1)**
 
-简体中文 · [English](README.en.md) · [繁體中文](README.zh-TW.md) · [日本語](README.ja.md)
+English
 
 ![Device](https://img.shields.io/badge/Device-iPhone%206%20Plus-0A84FF?style=flat-square&logo=apple&logoColor=white)
 ![iOS](https://img.shields.io/badge/iOS-13.7%20(17H35)-5E5CE6?style=flat-square)
@@ -13,181 +13,175 @@
 ![Host](https://img.shields.io/badge/Host-macOS%20%2B%20Xcode-30363D?style=flat-square)
 ![Language](https://img.shields.io/badge/Python-3-3776AB?style=flat-square&logo=python&logoColor=white)
 
-[快速开始](#快速开始) · [iOS 14.8](#ios-148) · [iOS 15.8.8](#ios-1588) · [功能](#功能) · [进阶用法](#进阶用法) · [作者](#作者) · [支持项目](#支持项目)
+[Quick start](#quick-start) · [iOS 14.8](#ios-148) · [iOS 15.8.8](#ios-1588) · [Features](#features) · [Advanced usage](#advanced-usage) · [Author](#author) · [Support the project](#support-the-project)
 
 </div>
 
 ---
 
-默认从干净 J96 内核重建 KC，同时生成 iBSS、iBEC、DeviceTree、TrustCache 五个启动镜像。内核、设备树与系统补丁按版本放在 `patches/ios13/`、`ios14/`、`ios15/`；共用算法与设备资源放在 `patches/shared/`。
+By default, the tool rebuilds the KC from a clean J96 kernel and also generates iBSS, iBEC, DeviceTree and TrustCache, for five boot images in total. Kernel and DeviceTree transforms call `patches/<version>/impl/` in this repository directly, and firmware inputs live in the local `donors/` directory.
 
-iOS 13.7 已跑通，启动包包含硬件适配、DataB 解密和 checkra1n。从零开始执行 `all` 可一次完成全部安装步骤。参见 [13.7 技术结论](docs/conclusions/13.md) 和 [源码结构](docs/patch-layout.md)。Touch ID 已接入 iOS 12 SEP 收发桥。
+The project has been run end to end. The final boot bundle includes the hardware adaptation, DataB decryption and checkra1n. Technical conclusions are in [docs/conclusions/13.md](docs/conclusions/13.md). Touch ID is connected through the iOS 12 SEP transport bridge.
 
-iOS 14.8 已能进系统并越狱，硬件与系统功能均已可用，见 [iOS 14.8](#ios-148)。iOS 15.8.8 同样已能进系统并越狱（palera1n rootless），硬件与系统功能均已可用，见 [iOS 15.8.8](#ios-1588)。
+iOS 14.8 boots and is jailbroken, with all hardware and system features working. See [iOS 14.8](#ios-148). iOS 15.8.8 also boots and is jailbroken (palera1n rootless), with all hardware and system features working. See [iOS 15.8.8](#ios-1588).
+
+The separate iPhone 6 (N61) iOS 15.8.8 port is experimental and has not achieved a stable device boot. Its device install and boot actions are disabled. See the [N61 iOS 15 status](docs/N61-iOS15-replacement.md).
 
 > [!WARNING]
-> 本工具会在设备上创建卷并写入系统，操作前请自行备份。本项目与 Apple 无关，按现状提供，风险由使用者自行承担。
+> This tool creates volumes and writes system files on your device, so back up first. This project is not affiliated with Apple. It is provided as is, and you use it at your own risk.
 
-## 快速开始
+## Quick start
 
-### 1. 准备环境
+### 1. Set up the environment
 
-完整安装流程需要 Xcode 的 iPhoneOS SDK；只做离线宿主构建时，Command Line Tools 即可。
-项目依赖要求 Python 3.10+，推荐创建独立环境，不修改 macOS 自带 Python：
+On macOS with full Xcode installed (the iPhoneOS SDK is required):
 
 ```sh
-tools/bootstrap.sh
-source .venv/bin/activate
+python3 -m pip install -r requirements.txt
+python3 tools/setup.py
 ```
 
-已有源码、仅修复 Intel / ARM 工具架构时，使用 `tools/bootstrap.sh --host-only`。
-可运行 `.venv/bin/python tools/doctor.py --target n56-ios15` 检查宿主环境；
-iOS 15 的状态见 [15.8.8 结论](docs/conclusions/15.md)。
-下文的 `python3` 指激活环境后的 Python；使用 sudo 时请显式指定 `.venv/bin/python`，避免退回系统 3.9。
+`tools/setup.py` generates `donors/` (the checkra1n userland plus fsck and apfs.fs from the apfsios14 tool set) and builds gaster from source. The first build needs the device in DFU to decrypt iBSS and iBEC.
 
-`tools/setup.py` 会生成 `donors/`（checkra1n 用户态，以及 apfsios14 工具集中的 fsck、apfs.fs）并从源码构建 gaster；之后缺的 donor 和 IPSW 派生输入由 `n56patcher.py init` 补齐（`all` 会自动先跑）。首次构建需设备处于 DFU，用于解密 iBSS、iBEC。
+If downloading checkra1n fails with `CERTIFICATE_VERIFY_FAILED`, the python.org build of Python has no root certificates installed: the script falls back to the system CA bundle or `curl`. You can also run `Install Certificates.command` from the Python folder, or download the 0.12.4 DMG manually and run `CHECKRA1N_DMG=/path/checkra1n.dmg python3 tools/setup.py`.
 
-下载 checkra1n 时若报 `CERTIFICATE_VERIFY_FAILED`，是 python.org 版 Python 没装根证书：脚本会自动改用系统证书或 `curl`；也可运行 Python 目录下的 `Install Certificates.command`，或手动下载 0.12.4 DMG 后用 `CHECKRA1N_DMG=/path/checkra1n.dmg python3 tools/setup.py` 离线完成。
-
-SSH ramdisk 需在 DFU 下生成一次（需联网）：
+Generate the SSH ramdisk once while the device is in DFU (requires internet access):
 
 ```sh
 cd tools/SSHRD_Script && ./sshrd.sh 12.5.8
 ```
 
-### 2. 下载 IPSW
+### 2. Download the IPSWs
 
-从 Apple 下载以下文件，文件名不变，放入 `ipsw/`：
+Download these files from Apple, keep the file names unchanged, and put them in `ipsw/`:
 
 ```text
-ipsw/iPhone_5.5_12.5.8_16H88_Restore.ipsw          # N56，供 tools/extract_ipsw.py 使用
+ipsw/iPhone_5.5_12.5.8_16H88_Restore.ipsw          # N56, used by tools/extract_ipsw.py
 ipsw/iPhone_5.5_13.7_17H35_Restore.ipsw            # N66
 ipsw/iPad_64bit_TouchID_13.7_17H35_Restore.ipsw    # J96
 ```
 
-首次需要 rootfs 时，流程会把 DMG 提取到 `ipsw/cache/`，之后直接复用。
+The first time a rootfs is needed, the flow extracts the DMG to `ipsw/cache/` and reuses it afterwards.
 
-### 3. 运行端到端流程
+### 3. Run the end-to-end flow
 
-首次运行或刷机后，让设备进入 DFU，再运行端到端流程，或在网页界面选择“端到端”：
+On first run or after a restore, put the device in DFU, then run the end-to-end flow or choose the end-to-end stage in the web UI:
 
 ```sh
-sudo .venv/bin/python n56patcher.py all
-# 本地网页界面，写盘阶段需要 sudo：
-sudo .venv/bin/python gui.py
+sudo python3 n56patcher.py all
+# Local web UI; stages that write to disk need sudo:
+sudo python3 gui.py
 ```
 
 ```mermaid
 flowchart LR
-  A["缺文件时解密 iBSS、iBEC"] --> B["进 ramdisk"] --> C["重提 IM4M"] --> D["安装"] --> E["构建"] --> F["启动"]
+  A["Decrypt iBSS and iBEC if missing"] --> B["Enter ramdisk"] --> C["Re-extract IM4M"] --> D["Install"] --> E["Build"] --> F["Boot"]
 ```
 
 > [!IMPORTANT]
-> - 刷机后旧 IM4M 和旧启动包都会失效。`build` 只检查 `state/IM4M.bin` 是否存在，不判断是否过期，单独构建前要先运行 `extract-im4m`。
-> - 网页界面的每个阶段使用独立的 `build/` 目录，分步执行时 `boot` 不会复用 `build` 的结果，全新安装请用“端到端”。
-> - `--dry-run` 只打印流程，不访问设备，不写设备，也不生成构建产物。
-> - 网页界面支持简体中文、English、繁體中文、日本語，在顶栏切换；控制台日志来自命令行，保持中文。
+> - A restore invalidates the old IM4M and old boot bundles. `build` only checks that `state/IM4M.bin` exists, not whether it is stale, so run `extract-im4m` before building on its own.
+> - Each web UI stage uses its own `build/` directory, so when you run stages separately `boot` does not reuse the output of `build`. Use the end-to-end stage for a fresh install.
+> - `--dry-run` only prints the flow. It does not access or write to the device and does not produce build output.
+> - The web UI also offers Simplified Chinese, Traditional Chinese, and Japanese. CLI output retains its upstream language.
 
-### 本地目录
+### Local directories
 
-以下目录已加入 Git 忽略规则：
+These directories are ignored by Git:
 
-| 目录 | 内容 |
+| Directory | Contents |
 | --- | --- |
-| `ipsw/` | 自行下载的 IPSW；内核、设备树、TC、Wi-Fi 固件和 Health 库由构建自动生成到 `ipsw/cache/derived/` |
-| `donors/` | `tools/setup.py` 生成的固件输入 |
-| `state/` | IM4M；iOS 13 用 `--data-protection none` 时还需要自备 `state/keybags.tar`，默认的 `encrypted` 和 iOS 14 都不需要 |
-| `build/` | 生成结果 |
+| `ipsw/` | IPSWs you downloaded; the build generates the kernel, DeviceTree, TC, Wi-Fi firmware and Health libraries into `ipsw/cache/derived/` |
+| `donors/` | Firmware inputs generated by `tools/setup.py` |
+| `state/` | IM4M; iOS 13 with `--data-protection none` also needs a self-supplied `state/keybags.tar`. The default `encrypted` and iOS 14 do not |
+| `build/` | Build output |
 
 ## iOS 14.8
 
-目标 `n56-ios14`：J96 14.8 内核与系统镜像、N66 14.8 驱动和 iPhone 资源，装在独立的 System14 / Data14 卷上，Data14 默认加密（`--data-protection none` 可改为不加密）。`ipsw/` 里另外放：
+The `n56-ios14` target uses the J96 14.8 kernel and system image plus N66 14.8 drivers and iPhone resources. It installs to separate System14 / Data14 volumes, and Data14 is encrypted by default (`--data-protection none` turns encryption off). Also put these in `ipsw/`:
 
 ```text
 ipsw/iPhone_5.5_14.8_18H17_Restore.ipsw            # N66
 ipsw/iPad_64bit_TouchID_14.8_18H17_Restore.ipsw    # J96
 ```
 
-刷回 iOS 12.5.8 后，设备进 DFU，执行一次即可装到当前阶段（含 checkra1n、Cydia 和 USB SSH），网页界面里选目标 `n56-ios14`、阶段“端到端”效果相同：
+After restoring iOS 12.5.8, put the device in DFU and run the command below once. It installs everything up to the current stage, including checkra1n, Cydia and USB SSH. In the web interface, choosing target `n56-ios14` and the End to end stage does the same:
 
 ```sh
-sudo .venv/bin/python n56patcher.py all --target n56-ios14
+sudo python3 n56patcher.py all --target n56-ios14
 ```
 
-| 已可用 |
+| Working |
 | --- |
-| 触屏、显示、Wi-Fi、蓝牙、基带、音频、震动、传感器、相机、健康、激活与 iCloud、越狱、Touch ID、NFC/Apple Pay、Apple Watch 配对、iCloud 备份（需加密 Data） |
+| Touch screen, display, Wi-Fi, Bluetooth, baseband, audio, vibration, sensors, camera, Health, activation and iCloud, jailbreak, Touch ID, NFC/Apple Pay, Apple Watch pairing, iCloud backup (needs encrypted Data) |
 
-Touch ID（功能 `touchid`）默认开启，内核已接入 iOS 12 SEP 收发桥，包含初始化、录入和匹配的协议转换。指纹模块需与 SEP 原厂配对，换过模块的机器和原生 iOS 12 一样无法录入。
+Touch ID (`touchid`) is enabled by default. The kernel includes an iOS 12 SEP transport bridge with initialization, enrollment and matching protocol conversion. The sensor must keep its factory pairing with the SEP: a device with a replaced sensor cannot enroll, the same as on native iOS 12.
 
-16 GB 机型空间很紧，装之前请先看 [docs/conclusions/14.md](docs/conclusions/14.md) 的“空间”一节。现状、首次开机和技术细节都在这份文档里。
+Storage on the 16 GB model is tight. Read the storage section of [docs/conclusions/14.md](docs/conclusions/14.md) (Chinese) before installing. That document also covers the current status, first boot and technical details.
 
 ## iOS 15.8.8
 
-目标 `n56-ios15`：J96 15.8.8 内核与系统镜像、N66 15.8.8 驱动和 iPhone 资源，装在独立的 System15 / Data15 卷上，Data15 默认加密，越狱用 palera1n rootless（可选 rootful）。`ipsw/` 里另外放：
+The `n56-ios15` target uses the J96 15.8.8 kernel and system image plus N66 15.8.8 drivers and iPhone resources. It installs to separate System15 / Data15 volumes; Data15 is encrypted by default, and the jailbreak is palera1n rootless (rootful is optional). Also put these in `ipsw/`:
 
 ```text
 ipsw/iPhone_5.5_15.8.8_19H422_Restore.ipsw           # N66
 ipsw/iPad_64bit_TouchID_15.8.8_19H422_Restore.ipsw   # J96
 ```
 
-先执行一次 `python3 -m patches.ios15.impl.rootfs.rootless_bootstrap` 下载越狱用的上游包。刷回 iOS 12.5.8 后，设备进 DFU，执行一次即可装完，网页界面里选目标 `n56-ios15`、阶段“端到端”效果相同：
+First run `python3 -m patches.ios15.impl.rootfs.rootless_bootstrap` once to download the upstream jailbreak packages. After restoring iOS 12.5.8, put the device in DFU and run the command below once to install everything. In the web interface, choosing target `n56-ios15` and the End to end stage does the same:
 
 ```sh
 sudo python3 n56patcher.py all --target n56-ios15
 ```
 
-| 已可用 |
+| Working |
 | --- |
-| 触屏、显示、Wi-Fi、蓝牙、基带、音频、震动、充电、传感器、相机、健康、激活与 iCloud、iCloud 备份、NFC/Apple Pay、Apple Watch 配对、越狱（rootless/rootful、Sileo、SSH） |
+| Touch screen, display, Wi-Fi, Bluetooth, baseband, audio, vibration, charging, sensors, camera, Health, activation and iCloud, iCloud backup, NFC/Apple Pay, Apple Watch pairing, jailbreak (rootless/rootful, Sileo, SSH) |
 
-Touch ID 收发桥已接入；本机传感器换过，无法验证。现状和技术细节见 [docs/conclusions/15.md](docs/conclusions/15.md)。
+The Touch ID transport bridge is connected; it cannot be verified on this unit because its sensor was replaced. Status and technical details are in [docs/conclusions/15.md](docs/conclusions/15.md) (Chinese).
 
-## 功能
+## Features
 
-默认目标为 `n56-ios13`。默认选择该版本的全部功能。`--features` 按功能选择各层补丁，`--patches` 单独覆盖 KC 选择；依赖自动补齐。
+All features are selected by default. `--features` selects patches across layers by feature, and `--patches` overrides the KC selection only. Dependencies are added automatically.
 
-| 功能 | KC patch ID | 自动带入 |
+| Feature | KC patch ID | Pulls in |
 | --- | --- | --- |
-| `pmu` | `kc.pmu_d2186` | 基础 KC |
-| `touch` | `kc.mt_n56` | PMU、Chestnut |
+| `pmu` | `kc.pmu_d2186` | Base KC |
+| `touch` | `kc.mt_n56` | PMU, Chestnut |
 | `charging` | `kc.sn2400` | PMU |
-| `chestnut` | `kc.chestnut_kext` | 基础 KC |
-| `wifi` | `kc.wifi` | 基础 KC |
-| `vibration` | `kc.vibration` | 基础 KC |
-| `sep` | `kc.legacy_sep` | 基础 KC |
-| `touchid` | `kc.touchid` | SEP（实验性，见下） |
-| `audio` | `kc.audio` | 基础 KC |
+| `chestnut` | `kc.chestnut_kext` | Base KC |
+| `wifi` | `kc.wifi` | Base KC |
+| `vibration` | `kc.vibration` | Base KC |
+| `sep` | `kc.legacy_sep` | Base KC |
+| `touchid` | `kc.touchid` | SEP (experimental, see below) |
+| `audio` | `kc.audio` | Base KC |
 
-## 进阶用法
-
-多系统分区与启动（宗卷设置、donor 快照、槽位安装）见 [docs/volumes.md](docs/volumes.md)。
+## Advanced usage
 
 <details>
-<summary><b>构建与启动</b></summary>
+<summary><b>Build and boot</b></summary>
 
 ```sh
 python3 n56patcher.py build --workdir build/current
 python3 n56patcher.py boot --workdir build/current
 ```
 
-构建链：
+Build chain:
 
 ```text
-干净 J96 KC → 通用启动补丁 → D2207 PMU 适配 → SN2400 → Chestnut
-           → N56 触摸 → Wi-Fi → DRV2604 → SEP 兼容 → CS42L67
-           → complzss + watchtower → boot_KC.img4
+Clean J96 KC → generic boot patches → D2207 PMU adaptation → SN2400 → Chestnut
+             → N56 touch → Wi-Fi → DRV2604 → SEP compatibility → CS42L67
+             → complzss + watchtower → boot_KC.img4
 ```
 
-DeviceTree 从 N56 iOS 12 与 N66 iOS 13 原始 JSONC 重建。
+DeviceTree is rebuilt from the original N56 iOS 12 and N66 iOS 13 JSONC.
 
-TrustCache 以 repair-v7 完整集合为基底，加入现场生成的 mrm、最终 Health 库、蓝牙/SEP 服务和组合 dyld cache cdhash。
+TrustCache starts from the full repair-v7 set, then adds the mrm generated on site, the final Health libraries, the Bluetooth/SEP services and the combined dyld cache cdhash.
 
-Health 覆盖层先从 N66 17H35 部署 50 个目标 bundle 的全部非 Mach-O 资源，再覆盖 repair-v7 修复后的二进制，保证 Core Data model、plist、素材和本地化文件完整。
+The Health overlay first deploys all non-Mach-O resources of the 50 target bundles from N66 17H35, then overwrites them with the binaries fixed by repair-v7, which keeps the Core Data models, plists, assets and localizations complete.
 
-`ui` 覆盖层从 N66 17H35 部署 Health、电话、Wallet，覆盖所有缺失或内容不同的 iPhone Settings 资源与设置 bundle 二进制，并补齐启动 Logo、App 图标和壁纸。App 本体只接受 N66 iOS 13.7 来源。
+The `ui` overlay deploys Health, Phone and Wallet from N66 17H35, overwrites every missing or differing iPhone Settings resource and settings bundle binary, and adds the boot logo, app icons and wallpapers. App bodies are only accepted from N66 iOS 13.7.
 
-干净构建的 KC、iBSS、DeviceTree 与实机启动包逐字节一致；iBEC 内嵌 boot-args，默认已去掉 `serial=3`。需要串口日志时用 `--bootargs` 覆盖。TrustCache 与同一次构建写入的 rootfs 配套，已安装设备继续使用自己的启动包，见[技术结论](docs/conclusions/13.md#trustcache-配套)。
+KC, iBSS and DeviceTree from a clean build are byte-identical to the on-device boot bundle. iBEC embeds the boot-args, which no longer include `serial=3` by default; override them with `--bootargs` when you need serial logs. TrustCache is paired with the rootfs written by the same build, so an installed device keeps using its own boot bundle. See the [technical conclusions](docs/conclusions/13.md).
 
 </details>
 
@@ -195,24 +189,24 @@ Health 覆盖层先从 N66 17H35 部署 50 个目标 bundle 的全部非 Mach-O 
 <summary><b>Cherry-pick</b></summary>
 
 ```sh
-# 查看只选 Wi-Fi、音频时的实际补丁列表
+# Show the actual patch list when selecting only Wi-Fi and audio
 python3 n56patcher.py list --patches kc.wifi,kc.audio
-# 构建这两项 KC 补丁
+# Build these two KC patches
 python3 n56patcher.py build --patches kc.wifi,kc.audio --workdir build/wifi-audio
-# 按功能选择触摸，自动带入 PMU 和 Chestnut
+# Select touch by feature; PMU and Chestnut are pulled in automatically
 python3 n56patcher.py build --features core,touch --workdir build/touch
-# 默认全功能减去音频
+# All default features minus audio
 python3 n56patcher.py build --exclude kc.audio --workdir build/no-audio
 ```
 
-`--patches` 精确选择 KC，rootfs 继续使用 `--features` 的选择。`--patches ''` 生成基础 KC。GUI 中直接勾选需要的功能，执行顺序自动安排。
+`--patches` selects KC patches exactly, while rootfs still follows `--features`. `--patches ''` produces the base KC. In the GUI, tick the features you need and the execution order is arranged automatically.
 
 </details>
 
 <details>
-<summary><b>分步安装</b></summary>
+<summary><b>Install another system step by step</b></summary>
 
-卷布局为 `disk0s1s4` SystemB、`disk0s1s5` DataB。
+The volume layout is `disk0s1s4` SystemB and `disk0s1s5` DataB.
 
 ```sh
 python3 n56patcher.py ramdisk
@@ -222,11 +216,11 @@ python3 n56patcher.py build --workdir build/current
 python3 n56patcher.py boot --workdir build/current
 ```
 
-默认 DataB 启用加密内容保护，安装流程会自动创建 systembag。Cydia 随 `checkra1n` 功能安装，需要联网下载，首次开机约 30 秒后自动完成配置。
+DataB uses encrypted content protection by default, and the install flow creates the systembag automatically. Cydia is installed with the `checkra1n` feature and needs internet access to download. It finishes configuring itself about 30 seconds after first boot.
 
-安装流程会修正 `installd` 对空 Application 容器集合的处理，使首个免费签名 App 可以完成安装。
+The install flow also corrects how `installd` handles an empty Application container set, so the first free-signed app can install.
 
-覆盖层直接从 SystemA 与 N66/J96 rootfs 生成。IPSW 不在 `ipsw/` 时可显式传入路径：
+Overlays are generated directly from SystemA and the N66/J96 rootfs. If the IPSWs are not in `ipsw/`, pass their paths explicitly:
 
 ```sh
 sudo python3 n56patcher.py install \
@@ -234,40 +228,40 @@ sudo python3 n56patcher.py install \
   --j96-ipsw /path/to/iPad_64bit_TouchID_13.7_17H35_Restore.ipsw
 ```
 
-13.7 profile 对应 SystemA 16H88、N66/J96 17H35。
+The current profile targets SystemA 16H88 and N66/J96 17H35. The flow checks the build, key file digests and the original bytes of every byte patch.
 
 </details>
 
 <details>
-<summary><b>源码位置</b></summary>
+<summary><b>Source layout</b></summary>
 
-- `targets/`：共用设备配置与各系统目标。
-- `patches/shared/`：设备资源、原生材料和共用移植算法。
-- `patches/ios13/`、`ios14/`、`ios15/`：按 KC、DT、rootfs 分层的版本补丁、实现与 ABI 映射。
-- `core/`：依赖排序、路径解析、工具调用、ramdisk 和 APFS。
-- `tools/`：固定版本的上游 submodule、初始化和输入导入工具，见 [UPSTREAM.md](tools/UPSTREAM.md)。
+- `targets/`: device, input paths and feature selection.
+- `patches/<version>/kc/`, `patches/<version>/dt/`, `patches/<version>/rootfs/`: build and install steps.
+- `patches/<version>/impl/`: source and ABI maps that actually modify the kernel, drivers and DeviceTree.
+- `core/`: dependency ordering, path resolution, tool invocation, ramdisk and APFS.
+- `tools/`: pinned upstream submodules plus setup and input import tools. See [UPSTREAM.md](tools/UPSTREAM.md).
 
 </details>
 
-## 作者
+## Author
 
-**CelestialSayuki（Celestial紗雪）**，电子科技大学电子工程专业在读，Apple 开发者。
+**CelestialSayuki**, electronic engineering student at the University of Electronic Science and Technology of China (UESTC) and Apple developer.
 
-| 平台 | 账号 |
+| Platform | Account |
 | --- | --- |
 | GitHub | [@CelestialSayuki](https://github.com/CelestialSayuki) |
 | X | [@CelestialSayuki](https://x.com/CelestialSayuki) |
 | Telegram | [@CelestialSayuki](https://t.me/CelestialSayuki) |
-| Bilibili | [Celestial紗雪](https://space.bilibili.com/514518697) |
-| 邮箱 | [CelestialSayuki@qq.com](mailto:CelestialSayuki@qq.com) |
-| 个人主页 | [infodrop.cn](https://infodrop.cn) |
+| Bilibili | [CelestialSayuki](https://space.bilibili.com/514518697) |
+| Email | [CelestialSayuki@qq.com](mailto:CelestialSayuki@qq.com) |
+| Website | [infodrop.cn](https://infodrop.cn) |
 
-## 支持项目
+## Support the project
 
-如果这个项目帮到了你，欢迎[打赏支持](DONATE.md) 🥺
+If this project helped you, [tips are welcome](DONATE.md) 🥺
 
-说句心里话：为了把新系统一点一点跑起来，这个项目到现在光 AI 就用掉了 **1500 多美元额度** 的 token……如果它帮你省了时间，请我喝杯奶茶也好，一块两块都是莫大的鼓励 🥺🙏
+Honestly: getting newer iOS running bit by bit has used **over US$1,500 worth of AI token quota** so far… If it saved you some time, even the price of a coffee would mean a lot 🥺🙏
 
-## 许可证
+## License
 
-本项目以 [GPL-3.0](LICENSE) 授权。`tools/checkra1n-kpf/` 保留上游 PongoOS 的 MIT 协议，见各文件头；submodule 遵循各自上游的协议。仓库不包含 Apple 固件，IPSW 不在本协议授权范围内。
+This project is licensed under [GPL-3.0](LICENSE). `tools/checkra1n-kpf/` keeps the upstream PongoOS MIT license, as stated in its file headers, and submodules follow their own upstream licenses. The repository contains no Apple firmware, and IPSWs are not covered by this license.

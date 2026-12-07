@@ -289,7 +289,11 @@ def compact_plist(xml):
             element.tail = None
         if element.tag in ('dict', 'array', 'plist') and element.text and not element.text.strip():
             element.text = None
-    return ET.tostring(root, encoding='utf-8', short_empty_elements=False)
+    # XNU's prelink plist parser requires the empty boolean tags emitted by
+    # Apple (`<true/>` / `<false/>`).  ElementTree's long form
+    # (`<true></true>`) is valid XML but is rejected by OSUnserializeXML,
+    # which makes the entire prelink catalogue unavailable at boot.
+    return ET.tostring(root, encoding='utf-8').replace(b' />', b'/>')
 
 def patch_plist(j, data, info, added_slots, compact_added=False):
     base = next(s['vm'] for s in j.segs if s['name'] == '__PRELINK_TEXT')

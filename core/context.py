@@ -153,7 +153,13 @@ class Context:
         finally:
             sys.path.pop(0)
         log.log("解密 iBSS/iBEC：设备需处于 DFU…")
-        extract_ipsw.decrypt_iboot(self.ipsw_input("n56"), self.tool("gaster"), self.tool("iBoot64Patcher"))
+        if self.t.get("iboot_profile") == "n61":
+            extract_ipsw.decrypt_iboot_n61(
+                self.ipsw_input("n56"), self.tool("gaster"), self.tool("iBoot64Patcher"),
+                out=Path(self.derived_root),
+            )
+        else:
+            extract_ipsw.decrypt_iboot(self.ipsw_input("n56"), self.tool("gaster"), self.tool("iBoot64Patcher"))
 
     def donor(self, key):
         if key in self.t.get("derived", {}):

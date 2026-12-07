@@ -170,10 +170,14 @@ class _ZstdCLI:
 
 
 def _zstd(out=None):
-    """Return the zstd decompressor backed by the host `zstd` CLI (no Python wheel, any arch)."""
-    if shutil.which('zstd') is None:
-        raise RuntimeError('需要 zstd 命令行工具（macOS: brew install zstd）')
-    return _ZstdCLI
+    """Prefer the pinned Python wheel; retain the CLI fallback for existing hosts."""
+    try:
+        import zstandard
+        return zstandard
+    except ImportError:
+        if shutil.which('zstd') is None:
+            raise RuntimeError('install the zstandard Python package or provide the zstd CLI')
+        return _ZstdCLI
 
 
 @contextmanager

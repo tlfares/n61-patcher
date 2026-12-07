@@ -15,6 +15,7 @@ import hashlib
 import os
 import subprocess
 import tempfile
+import threading
 import time
 
 from . import decmpfs, log
@@ -176,7 +177,7 @@ class Ramdisk:
         release = self.sh("/usr/sbin/sysctl -n kern.osrelease").decode().strip()
         mounts = self.sh("/sbin/mount").decode()
         if model != self.ctx.t["device"]["model"]:
-            log.die(f"安装目标需要 N56，当前为 {model}")
+            log.die(f"安装目标需要 {self.ctx.t['device']['model']}，当前为 {model}")
         if not any(("/dev/md" in line and " on / " in line)
                    or line.startswith("root_device on / (hfs,")
                    for line in mounts.splitlines()):
@@ -368,6 +369,7 @@ class Ramdisk:
     BATCH_FILES = 3000           # 一批 decmpfs 的文件数上限（平均每个约 11KB，一批约 33MB）
     CHUNK = 32 << 20             # 大文件按块写，每块单独重发
     TRIES = 6                    # 前几次走大窗口通道，最后一次走普通 SSH
+    SEND_TIMEOUT = 120           # 无论 SSH 还保持 ESTABLISHED 与否，单个批次最长等待两分钟
 
     def _bulk_base(self):
         base = list(self._ssh_base)
@@ -414,17 +416,46 @@ class Ramdisk:
             fallback = attempt == self.TRIES
             proc = subprocess.Popen((list(self._ssh_base) if fallback else self._bulk_argv()) + [cmd],
                                     stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            timed_out = threading.Event()
+
+            def abort_stalled_send():
+                if proc.poll() is not None:
+                    return
+                timed_out.set()
+                try:
+                    proc.kill()
+                except OSError:
+                    pass
+
+            watchdog = threading.Timer(self.SEND_TIMEOUT, abort_stalled_send)
+            watchdog.daemon = True
+            watchdog.start()
             feed_error = None
             try:
                 feed_error = feed(proc.stdin)
-            except BrokenPipeError:
+            except (BrokenPipeError, OSError):
                 pass
             finally:
                 try:
                     proc.stdin.close()
-                except BrokenPipeError:
+                except (BrokenPipeError, OSError):
                     pass
-            out, err = proc.communicate()
+                # communicate() tries to flush stdin before draining stdout/stderr.
+                # The producer is already finished and stdin is closed here, so
+                # detach the closed handle to avoid ValueError: flush of closed file.
+                proc.stdin = None
+            try:
+                out, err = proc.communicate()
+            finally:
+                watchdog.cancel()
+            if timed_out.is_set():
+                if fallback:
+                    log.die(f"{what}：普通 SSH 通道等待超过 {self.SEND_TIMEOUT} 秒，已停止本次传输")
+                if not self._bulk_alive():
+                    self._bulk_ok = None
+                log.warn(f"{what}：传输超过 {self.SEND_TIMEOUT} 秒无响应，重发（第 {attempt} 次）")
+                time.sleep(1)
+                continue
             if proc.returncode == 0:
                 if feed_error:
                     log.die(f"{what}：本地读取失败\n{feed_error}")

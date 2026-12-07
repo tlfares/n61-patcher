@@ -91,6 +91,22 @@ def decrypt_iboot(ipsw, gaster, patcher, out=OUT):
             raise SystemExit('iBoot64Patcher 未生成 iBSS')
 
 
+def decrypt_iboot_n61(ipsw, gaster, patcher, out=OUT):
+    """Decrypt and patch N61 iOS 12 iBoot components for the local N61 port."""
+    dest = Path(out) / 'extracted/n61ap_ios12'
+    dest.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory() as tmp:
+        work = Path(tmp)
+        ibss = extract_member(ipsw, 'Firmware/dfu/iBSS.n61.RELEASE.im4p', work)
+        ibec = extract_member(ipsw, 'Firmware/dfu/iBEC.n61.RELEASE.im4p', work)
+        run(gaster, 'pwn')
+        run(gaster, 'decrypt', ibss, work / 'iBSS.dec')
+        run(gaster, 'decrypt', ibec, dest / 'iBEC.n61.dec')
+        subprocess.run([str(patcher), str(work / 'iBSS.dec'), str(dest / 'iBSS.n61.patched')], check=False)
+        if not (dest / 'iBSS.n61.patched').exists():
+            raise SystemExit('iBoot64Patcher did not produce N61 iBSS')
+
+
 def generate(n56, n66, j96, out=OUT):
     extracted = out / 'extracted'
     with tempfile.TemporaryDirectory() as tmp:

@@ -19,7 +19,9 @@ class UiResources(Patch):
     def apply(self, ctx, art=None):
         roots = source_roots(ctx)  # Context manages production mount ownership/reuse.
         images = cache_images(roots['j96'])
-        plan = analyze_ui(roots['n66'], roots['j96'], images=images, donor_images=cache_images(roots['n66']))
+        plan = analyze_ui(roots['n66'], roots['j96'], images=images,
+                          donor_images=cache_images(roots['n66']),
+                          display_scale=ctx.t.get('ui_resource_scale', 3))
         staged = audit_staged(roots['n66'], roots['j96'], images=images)
         manifest = Path(ctx.wk('ui-manifest.json'))
         staged_manifest = Path(ctx.wk('staged-apps-audit.json'))

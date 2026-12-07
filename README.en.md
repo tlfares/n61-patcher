@@ -4,7 +4,7 @@
 
 **Build and install tool for running other iOS versions on iPhone 6 Plus (N56AP / iPhone7,1)**
 
-[简体中文](README.md) · English · [繁體中文](README.zh-TW.md) · [日本語](README.ja.md)
+English
 
 ![Device](https://img.shields.io/badge/Device-iPhone%206%20Plus-0A84FF?style=flat-square&logo=apple&logoColor=white)
 ![iOS](https://img.shields.io/badge/iOS-13.7%20(17H35)-5E5CE6?style=flat-square)
@@ -21,9 +21,11 @@
 
 By default, the tool rebuilds the KC from a clean J96 kernel and also generates iBSS, iBEC, DeviceTree and TrustCache, for five boot images in total. Kernel and DeviceTree transforms call `patches/<version>/impl/` in this repository directly, and firmware inputs live in the local `donors/` directory.
 
-The project has been run end to end. The final boot bundle includes the hardware adaptation, DataB decryption and checkra1n. Technical conclusions are in [docs/conclusions/13.md](docs/conclusions/13.md) (Chinese). Touch ID is connected through the iOS 12 SEP transport bridge.
+The project has been run end to end. The final boot bundle includes the hardware adaptation, DataB decryption and checkra1n. Technical conclusions are in [docs/conclusions/13.md](docs/conclusions/13.md). Touch ID is connected through the iOS 12 SEP transport bridge.
 
 iOS 14.8 boots and is jailbroken, with all hardware and system features working. See [iOS 14.8](#ios-148). iOS 15.8.8 also boots and is jailbroken (palera1n rootless), with all hardware and system features working. See [iOS 15.8.8](#ios-1588).
+
+The separate iPhone 6 (N61) iOS 15.8.8 port is experimental and has not achieved a stable device boot. Its device install and boot actions are disabled. See the [N61 iOS 15 status](docs/N61-iOS15-replacement.md).
 
 > [!WARNING]
 > This tool creates volumes and writes system files on your device, so back up first. This project is not affiliated with Apple. It is provided as is, and you use it at your own risk.
@@ -63,7 +65,7 @@ The first time a rootfs is needed, the flow extracts the DMG to `ipsw/cache/` an
 
 ### 3. Run the end-to-end flow
 
-On first run or after a restore, put the device in DFU, then run the end-to-end flow or choose “端到端” (end to end) in the web UI:
+On first run or after a restore, put the device in DFU, then run the end-to-end flow or choose the end-to-end stage in the web UI:
 
 ```sh
 sudo python3 n56patcher.py all
@@ -78,9 +80,9 @@ flowchart LR
 
 > [!IMPORTANT]
 > - A restore invalidates the old IM4M and old boot bundles. `build` only checks that `state/IM4M.bin` exists, not whether it is stale, so run `extract-im4m` before building on its own.
-> - Each web UI stage uses its own `build/` directory, so when you run stages separately `boot` does not reuse the output of `build`. Use “端到端” (end to end) for a fresh install.
+> - Each web UI stage uses its own `build/` directory, so when you run stages separately `boot` does not reuse the output of `build`. Use the end-to-end stage for a fresh install.
 > - `--dry-run` only prints the flow. It does not access or write to the device and does not produce build output.
-> - The web UI supports 简体中文, English, 繁體中文 and 日本語, switchable in the top bar. Console logs come from the CLI and stay in Chinese.
+> - The web UI also offers Simplified Chinese, Traditional Chinese, and Japanese. CLI output retains its upstream language.
 
 ### Local directories
 
@@ -179,7 +181,7 @@ The Health overlay first deploys all non-Mach-O resources of the 50 target bundl
 
 The `ui` overlay deploys Health, Phone and Wallet from N66 17H35, overwrites every missing or differing iPhone Settings resource and settings bundle binary, and adds the boot logo, app icons and wallpapers. App bodies are only accepted from N66 iOS 13.7.
 
-KC, iBSS and DeviceTree from a clean build are byte-identical to the on-device boot bundle. iBEC embeds the boot-args, which no longer include `serial=3` by default; override them with `--bootargs` when you need serial logs. TrustCache is paired with the rootfs written by the same build, so an installed device keeps using its own boot bundle. See the [technical conclusions](docs/conclusions/13.md#trustcache-配套) (Chinese).
+KC, iBSS and DeviceTree from a clean build are byte-identical to the on-device boot bundle. iBEC embeds the boot-args, which no longer include `serial=3` by default; override them with `--bootargs` when you need serial logs. TrustCache is paired with the rootfs written by the same build, so an installed device keeps using its own boot bundle. See the [technical conclusions](docs/conclusions/13.md).
 
 </details>
 
@@ -243,14 +245,14 @@ The current profile targets SystemA 16H88 and N66/J96 17H35. The flow checks the
 
 ## Author
 
-**CelestialSayuki (Celestial紗雪)**, electronic engineering student at the University of Electronic Science and Technology of China (UESTC) and Apple developer.
+**CelestialSayuki**, electronic engineering student at the University of Electronic Science and Technology of China (UESTC) and Apple developer.
 
 | Platform | Account |
 | --- | --- |
 | GitHub | [@CelestialSayuki](https://github.com/CelestialSayuki) |
 | X | [@CelestialSayuki](https://x.com/CelestialSayuki) |
 | Telegram | [@CelestialSayuki](https://t.me/CelestialSayuki) |
-| Bilibili | [Celestial紗雪](https://space.bilibili.com/514518697) |
+| Bilibili | [CelestialSayuki](https://space.bilibili.com/514518697) |
 | Email | [CelestialSayuki@qq.com](mailto:CelestialSayuki@qq.com) |
 | Website | [infodrop.cn](https://infodrop.cn) |
 

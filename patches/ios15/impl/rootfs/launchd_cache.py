@@ -7,6 +7,7 @@ from copy import deepcopy
 import hashlib
 import importlib
 import json
+import os
 from pathlib import Path
 import plistlib
 import shlex
@@ -91,6 +92,16 @@ def compose(ctx):
         current = module.launchd_transform(ctx, current)
         if not isinstance(current, dict):
             raise ValueError(f'{name}: launchd_transform must return a plist dict')
+    if os.environ.get('N61_DIAG_DISABLE_LOCATIOND') == '1':
+        job = current.get('LaunchDaemons', {}).get('/System/Library/LaunchDaemons/com.apple.locationd.plist')
+        if not isinstance(job, dict):
+            raise ValueError('diagnostic: locationd launchd job not found')
+        job['Disabled'] = True
+    if os.environ.get('N61_DIAG_SYNC') == '1':
+        current['LaunchDaemons']['/System/Library/LaunchDaemons/com.n61.diag.sync.plist'] = {
+            'Label': 'com.n61.diag.sync', 'ProgramArguments': ['/usr/libexec/n61-diag-sync'],
+            'RunAtLoad': True, 'StartInterval': 10,
+        }
     audit = keybag_boot.audit_composed_cache(root, current)
     return current, dict(transforms=list(transforms), native_keybag=audit,
                         stock_sha256=_sha(root / CACHE))
@@ -155,7 +166,8 @@ def build(ctx):
 
 def signing_inputs(ctx):
     result = build(ctx)
-    return dict(paths=[], detached=[(result['plist'], result['sig'])], cache_plans=[])
+    paths = [str(Path(ctx.wk('..')).resolve() / 'diagnostic/n61-sync')] if os.environ.get('N61_DIAG_SYNC') == '1' else []
+    return dict(paths=paths, detached=[(result['plist'], result['sig'])], cache_plans=[])
 
 
 def deploy(ctx, result=None):
